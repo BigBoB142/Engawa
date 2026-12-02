@@ -1,0 +1,24 @@
+[
+  {
+    "id": "engawa-editorial",
+    "name": "Редакция Engawa",
+    "type": "metadata",
+    "location": "editorial.json",
+    "priority": 100
+  },
+  {
+    "id": "engawa-reel",
+    "name": "Демозал Engawa",
+    "type": "video",
+    "location": "reel.json",
+    "priority": 50
+  },
+  {
+    "id": "morevna-project",
+    "name": "PeerTube · Morevna Project",
+    "type": "video",
+    "adapter": "morevna",
+    "location": "https://peertube.touhoppai.moe",
+    "priority": 40
+  }
+]

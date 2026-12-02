@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "external_id": "after-dusk",
+      "ids": {
+        "engawa": "reel"
+      },
+      "title": "После заката",
+      "original_title": "ENGAWA ORIGINALS",
+      "description": "Авторский ролик для проверки встроенного плеера Engawa.",
+      "year": 2026,
+      "kind": "Короткий метр",
+      "status": "Завершён",
+      "genres": [
+        "Атмосфера"
+      ],
+      "episodes": [
+        {
+          "season": 1,
+          "number": 1,
+          "title": "После заката"
+        }
+      ]
+    },
+    {
+      "external_id": "frieren",
+      "ids": {
+        "mal": "52991"
+      },
+      "title": "Фрирен",
+      "original_title": "Sousou no Frieren",
+      "aliases": [
+        "Frieren: Beyond Journey’s End"
+      ],
+      "description": "Победив Владыку демонов, эльфийка-маг снова отправляется в путь, чтобы лучше понять людей, с которыми разделила прошлое.",
+      "year": 2023,
+      "kind": "Сериал",
+      "genres": [
+        "Фэнтези"
+      ]
+    }
+  ]
+}

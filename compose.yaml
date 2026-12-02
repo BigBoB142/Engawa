@@ -1,0 +1,41 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: engawa
+      POSTGRES_USER: engawa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - catalog:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U engawa -d engawa"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  init:
+    build: ./backend
+    environment: &app_env
+      DATABASE_URL: postgresql://engawa:${POSTGRES_PASSWORD}@db:5432/engawa
+    command: ["python","-m","app.worker","--once"]
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    build: ./backend
+    environment: *app_env
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+  worker:
+    build: ./backend
+    command: ["python","-m","app.worker"]
+    environment: *app_env
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+volumes:
+  catalog:
