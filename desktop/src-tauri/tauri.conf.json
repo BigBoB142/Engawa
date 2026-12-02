@@ -1,0 +1,8 @@
+{
+ "$schema":"https://schema.tauri.app/config/2",
+ "productName":"Engawa","version":"0.1.0","identifier":"app.engawa.desktop",
+ "build":{"beforeDevCommand":"npm run dev","devUrl":"http://127.0.0.1:1420","beforeBuildCommand":"npm run build","frontendDist":"../dist"},
+ "app":{"windows":[{"title":"Engawa — Аниме-кинотеатр","width":1380,"height":900,"minWidth":820,"minHeight":600,"backgroundColor":"#101014","theme":"Dark"}],
+ "security":{"csp":"default-src 'self'; script-src 'self'; img-src 'self' https: data: blob:; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'","devCsp":"default-src 'self'; script-src 'self'; img-src 'self' https: data: blob:; connect-src ipc: http://ipc.localhost ws://127.0.0.1:1420; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'"}},
+ "bundle":{"active":true,"targets":["nsis"],"icon":["icons/icon.ico"],"resources":["resources/reel.mp4"],"windows":{"nsis":{"installerIcon":"icons/icon.ico","installMode":"currentUser","languages":["Russian","English"],"displayLanguageSelector":false}}}
+}

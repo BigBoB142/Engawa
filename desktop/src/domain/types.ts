@@ -1,0 +1,14 @@
+export type Media = { id: string; studio: string; source: string; quality: string; url: string; version?: string }
+export type Episode = { id: string; number: number; title: string; media: Media[] }
+export type Season = { number: number; episodes: Episode[] }
+export type Anime = { id: string; title: string; originalTitle: string; description: string; year: number; type: string; status: string; genres: string[]; poster: string; banner?: string; seasons: Season[]; aliases?: string[] }
+export type Source = { id: string; name: string; type: string; status: string; updatedAt?: string; error?: string }
+export type Snapshot = { mode: 'local' | 'online' | 'cached'; items: Anime[]; sources: Source[] }
+export type History = { key: string; title: string; media: string; position: number; duration: number; completed: boolean; updatedAt: number }
+export type PlayRequest = { key: string; title: string; media: string; restart?: boolean }
+export type LibraryStatus = 'watching' | 'completed' | 'planned' | 'favorite'
+export type LibraryItem = { id: string; status: LibraryStatus }
+export type Settings = { server: string; autoplay: boolean }
+export type Track = { id: number; type: 'audio'|'sub'; title?: string; lang?: string; codec?: string; selected: boolean }
+export type Playback = { key: string; phase: 'idle'|'loading'|'ready'|'ended'|'error'; position: number; duration: number; paused: boolean; volume: number; speed: number; tracks: Track[]; error?: string }
+export type PlayIntent = PlayRequest & { anime?: Anime; episode?: Episode; option?: Media }
