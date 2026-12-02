@@ -45,6 +45,7 @@ export function Sources({snapshot,loading,onRefresh}:{snapshot:Snapshot;loading:
   return <><p className="eyebrow">ПОДКЛЮЧЕНИЯ</p><div className="section-head"><h1 className="page-title">Источники</h1>
     <Button onClick={onRefresh} disabled={loading}><RefreshCw size={16} className={loading?'spin':''}/>{loading?'Проверяем…':'Обновить каталог'}</Button></div>
     <p className="lead">{snapshot.mode==='local'?'Открыта локальная подборка. Чтобы подключить каталог, добавьте сервер в настройках.':snapshot.mode==='cached'?'Связь с сервером потеряна. Показан последний сохранённый каталог.':'Каталог загружается с подключённого сервера.'}</p>
+    {snapshot.warning&&<p className="control-error" role="status">{snapshot.warning}</p>}
     {snapshot.sources.map(s=><div className="row" key={s.id}><div className="row-icon"><Activity size={19}/></div><div className="row-label"><strong>{s.name}</strong><small>{s.type==='metadata'?'Метаданные':s.type==='video'?'Видеопотоки':s.type} {s.updatedAt?' · '+new Date(s.updatedAt).toLocaleString('ru-RU'):''}{s.error?' · '+s.error:''}</small></div><span className={'source-state '+s.status}>{labels[s.status]||s.status}</span></div>)}
     {!snapshot.sources.length&&<Empty title="Нет внешних источников" description="Состояние адаптеров будет видно после подключения сервера."/>}</>
 }

@@ -9,11 +9,16 @@ pub struct Snapshot {
     pub mode: &'static str,
     pub items: Vec<Value>,
     pub sources: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 pub fn validate_server(input: &str) -> Result<String, String> {
     if input.trim().is_empty() {
         return Ok(String::new());
+    }
+    if input.len() > 2048 || input.chars().any(|c| c.is_control() || c == char::from(92)) {
+        return Err("Некорректный адрес сервера.".into());
     }
     let url = Url::parse(input.trim()).map_err(|_| "Укажите полный URL сервера.".to_string())?;
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
@@ -33,13 +38,40 @@ fn fields(value: &Value, names: &[&str]) -> bool {
     names.iter().all(|field| value[*field].is_string())
 }
 
-fn valid_https(s: &str) -> bool {
-    Url::parse(s).is_ok_and(|url| {
-        url.scheme() == "https"
-            && url.host_str().is_some()
-            && url.username().is_empty()
-            && url.password().is_none()
-    })
+pub fn valid_https(s: &str) -> bool {
+    s.len() <= 8192
+        && !s
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == char::from(92))
+        && Url::parse(s).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.host().is_some_and(|host| match host {
+                    url::Host::Domain(domain) => {
+                        domain.trim_end_matches('.').contains('.')
+                            && !domain.trim_end_matches('.').ends_with(".localhost")
+                            && !domain.trim_end_matches('.').ends_with(".local")
+                    }
+                    url::Host::Ipv4(ip) => {
+                        !(ip.is_private()
+                            || ip.is_loopback()
+                            || ip.is_link_local()
+                            || ip.is_unspecified()
+                            || ip.is_multicast()
+                            || ip.is_broadcast())
+                    }
+                    url::Host::Ipv6(ip) => {
+                        !(ip.is_loopback()
+                            || ip.is_unspecified()
+                            || ip.is_multicast()
+                            || ip.is_unique_local()
+                            || ip.is_unicast_link_local()
+                            || ip.to_ipv4().is_some())
+                    }
+                })
+                && url.fragment().is_none()
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
 }
 
 fn validate_entry(item: &Value) -> bool {
@@ -59,13 +91,15 @@ fn validate_entry(item: &Value) -> bool {
             .as_array()
             .is_some_and(|list| list.iter().all(Value::is_string))
         && ["poster", "banner"].iter().all(|key| {
-            item[*key]
-                .as_str()
-                .is_none_or(|s| s.is_empty() || valid_https(s))
+            item[*key].is_null()
+                || item[*key]
+                    .as_str()
+                    .is_some_and(|s| s.is_empty() || valid_https(s))
         })
-        && item["aliases"]
-            .as_array()
-            .is_none_or(|list| list.iter().all(Value::is_string))
+        && (item["aliases"].is_null()
+            || item["aliases"]
+                .as_array()
+                .is_some_and(|list| list.iter().all(Value::is_string)))
         && item["seasons"].as_array().is_some_and(|seasons| {
             seasons.iter().all(|season| {
                 season["number"].as_u64().is_some()
@@ -76,6 +110,8 @@ fn validate_entry(item: &Value) -> bool {
                                 && episode["media"].as_array().is_some_and(|options| {
                                     options.iter().all(|media| {
                                         fields(media, &["id", "studio", "source", "quality"])
+                                            && (media["version"].is_null()
+                                                || media["version"].is_string())
                                             && media["url"].as_str().is_some_and(|u| {
                                                 valid_https(u)
                                                     || (u == "engawa:reel"
@@ -109,6 +145,7 @@ fn decode(body: &str, mode: &'static str) -> Result<Snapshot, String> {
         mode,
         items: items.clone(),
         sources: sources.clone(),
+        warning: None,
     })
 }
 
@@ -136,14 +173,17 @@ pub async fn catalog_snapshot(db: State<'_, Db>) -> Result<Snapshot, String> {
         .setting("server")
         .map_err(|e| e.to_string())?
         .unwrap_or_default();
+    let server = validate_server(&server)?;
     if server.is_empty() {
-        return Ok(Snapshot {
-            mode: "local",
-            items: vec![],
-            sources: vec![],
-        });
+        return Ok(local(None));
     }
-    let cache = db.cached(&server).map_err(|e| e.to_string())?;
+    let cache = db
+        .cached(&server)
+        .unwrap_or_else(|_| {
+            eprintln!("event=catalog_cache_read_failed");
+            None
+        })
+        .filter(|(_, body)| body.len() <= 16 * 1024 * 1024 && decode(body, "cached").is_ok());
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::none())
@@ -186,13 +226,33 @@ pub async fn catalog_snapshot(db: State<'_, Db>) -> Result<Snapshot, String> {
             body.extend_from_slice(&chunk);
         }
         let body = std::str::from_utf8(&body).map_err(|_| "Некорректная кодировка каталога.")?;
-        let result = decode(body, "online")?;
-        db.cache(&server, &etag, body).map_err(|e| e.to_string())?;
+        let mut result = decode(body, "online")?;
+        if db.cache(&server, &etag, body).is_err() {
+            eprintln!("event=catalog_cache_write_failed");
+            result.warning = Some("Не удалось обновить локальный кэш каталога.".into());
+        }
         Ok(result)
     }
     .await;
-    remote.or_else(|error| match cache {
-        Some((_, body)) => decode(&body, "cached"),
-        None => Err(error),
+    Ok(match remote {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            eprintln!("event=catalog_fetch_failed");
+            if let Some(mut snapshot) = cache.and_then(|(_, body)| decode(&body, "cached").ok()) {
+                snapshot.warning = Some(error);
+                snapshot
+            } else {
+                local(Some(error))
+            }
+        }
     })
+}
+
+fn local(warning: Option<String>) -> Snapshot {
+    Snapshot {
+        mode: "local",
+        items: vec![],
+        sources: vec![],
+        warning,
+    }
 }

@@ -35,9 +35,8 @@ fn settings(db: State<'_, Db>) -> Result<Settings, String> {
 #[tauri::command]
 fn save_settings(db: State<'_, Db>, value: Settings) -> Result<(), String> {
     let server = catalog::validate_server(&value.server)?;
-    db.set("server", &server)
-        .and_then(|_| db.set("autoplay", if value.autoplay { "true" } else { "false" }))
-        .map_err(|e| e.to_string())
+    db.set_preferences(&server, value.autoplay)
+        .map_err(|_| "Не удалось сохранить настройки.".into())
 }
 
 #[tauri::command]
@@ -76,6 +75,7 @@ fn main() {
                 .get_webview_window("main")
                 .ok_or("Missing main window")?;
             player::init(&window, &app.state::<Player>())?;
+            tauri::async_runtime::spawn(player::monitor(app.handle().clone()));
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -84,7 +84,9 @@ fn main() {
                 if !app.state::<AtomicBool>().swap(true, Ordering::AcqRel) {
                     api.prevent_close();
                     tauri::async_runtime::spawn(async move {
-                        let _ = player::player_stop(app.state(), app.state()).await;
+                        if player::player_stop(app.state(), app.state()).await.is_err() {
+                            eprintln!("event=shutdown_history_write_failed");
+                        }
                         app.exit(0);
                     });
                 } else {

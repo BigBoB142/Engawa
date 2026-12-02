@@ -29,17 +29,23 @@ export function Cinema({intent,autoplay,onClose,onPlay}:{intent:PlayIntent;autop
   useEffect(()=>{
     if(!desktop){setError('Плеер доступен в Windows-приложении Engawa.');return}
     let cancelled=false
+    let failures=0
     let timer:ReturnType<typeof setTimeout>|undefined
     async function poll(){
       try {
         const value=await api.status()
         if(cancelled)return
+        failures=0
         if(value.key===intent.key){
           setState(value)
           if(value.phase==='ended'||value.phase==='error')return
         }
         timer=setTimeout(poll,350)
-      } catch(e) {if(!cancelled)setError(message(e))}
+      } catch(e) {
+        if(cancelled)return
+        if(++failures>=3)setError(message(e))
+        else timer=setTimeout(poll,500)
+      }
     }
     api.play(intent).then(()=>{if(!cancelled)void poll()}).catch(e=>{if(!cancelled)setError(message(e))})
     return ()=>{cancelled=true;clearTimeout(timer)}
@@ -50,7 +56,7 @@ export function Cinema({intent,autoplay,onClose,onPlay}:{intent:PlayIntent;autop
   useEffect(()=>{
     if(!desktop)return
     const element=surface.current
-    if(!ready||!element||obscured){void api.surface(null);return}
+    if(!ready||!element||obscured){void api.surface(null).catch(()=>undefined);return}
     function align(){
       if(!element)return
       const r=element.getBoundingClientRect()
@@ -62,7 +68,7 @@ export function Cinema({intent,autoplay,onClose,onPlay}:{intent:PlayIntent;autop
     window.addEventListener('resize',align)
     window.addEventListener('scroll',align,true)
     align()
-    return ()=>{observer.disconnect();window.removeEventListener('resize',align);window.removeEventListener('scroll',align,true);void api.surface(null)}
+    return ()=>{observer.disconnect();window.removeEventListener('resize',align);window.removeEventListener('scroll',align,true);void api.surface(null).catch(()=>undefined)}
   },[ready,full,obscured])
 
   const control=useCallback(async(action:string,value?:unknown)=>{try{await api.control(action,value);setNotice('')}catch(e){setNotice(message(e))}},[])
@@ -99,6 +105,8 @@ export function Cinema({intent,autoplay,onClose,onPlay}:{intent:PlayIntent;autop
   const sources=[...new Set(matching.map(m=>m.source))]
   const qualities=matching.filter(m=>m.source===intent.option?.source)
   const duration=state?.duration??0
+  const audioTracks=state?.tracks.filter(t=>t.type==='audio')??[]
+  const subtitleTracks=state?.tracks.filter(t=>t.type==='sub')??[]
   const mute=useRef(65)
   return <section className={'cinema '+(full?'cinema-full':'')} tabIndex={-1}>
     <div className="cinema-head"><Button variant="ghost" onClick={()=>void close()}><ArrowLeft size={18}/> Назад</Button>
@@ -112,6 +120,8 @@ export function Cinema({intent,autoplay,onClose,onPlay}:{intent:PlayIntent;autop
       </div>}
     </div>
     <div className="play-controls">
+      {state?.buffering&&<p className="control-error" role="status">Буферизация видео…</p>}
+      {state?.warning&&<p className="control-error" role="status">{state.warning}</p>}
       <div className="timeline"><span>{timeLabel(seek??state?.position??0)}</span><input type="range" aria-label="Позиция" disabled={!ready||!duration}
         min={0} max={duration||1} step={.25} value={Math.min(duration,seek??state?.position??0)} onChange={e=>setSeek(+e.target.value)}
         onPointerUp={e=>{void control('seek',+e.currentTarget.value);setSeek(undefined)}} onBlur={()=>setSeek(undefined)}
@@ -128,12 +138,12 @@ export function Cinema({intent,autoplay,onClose,onPlay}:{intent:PlayIntent;autop
         <Button variant="ghost" size="icon" aria-label={full?'Выйти из полноэкранного режима':'На весь экран'} disabled={!desktop} onClick={()=>void toggleFull()}>{full?<Minimize size={19}/>:<Maximize size={19}/>}</Button>
       </div>
       <div className="player-options">
-        <label><AudioLines size={16}/><select aria-label="Аудиодорожка" disabled={!ready} value={state?.tracks.find(t=>t.type==='audio'&&t.selected)?.id??''} onChange={e=>void control('audio',+e.target.value)}><option value="" disabled>Аудиодорожка</option>{state?.tracks.filter(t=>t.type==='audio').map(t=><option key={t.id} value={t.id}>{t.title||'Аудио '+t.id}{t.lang?' · '+t.lang:''}</option>)}</select></label>
-        <label><Captions size={16}/><select aria-label="Субтитры" disabled={!ready} value={state?.tracks.find(t=>t.type==='sub'&&t.selected)?.id??'no'} onChange={e=>void control('sub',e.target.value==='no'?'no':+e.target.value)}><option value="no">Без субтитров</option>{state?.tracks.filter(t=>t.type==='sub').map(t=><option key={t.id} value={t.id}>{t.title||'Субтитры '+t.id}{t.lang?' · '+t.lang:''}</option>)}</select></label>
+        <label><AudioLines size={16}/><select aria-label="Аудиодорожка" disabled={!ready||audioTracks.length===0} value={state?.tracks.find(t=>t.type==='audio'&&t.selected)?.id??''} onChange={e=>void control('audio',+e.target.value)}><option value="" disabled>{audioTracks.length?'Аудиодорожка':'Нет аудиодорожек'}</option>{audioTracks.map(t=><option key={t.id} value={t.id}>{t.title||'Аудио '+t.id}{t.lang?' · '+t.lang:''}</option>)}</select></label>
+        <label><Captions size={16}/><select aria-label="Субтитры" disabled={!ready||subtitleTracks.length===0} value={state?.tracks.find(t=>t.type==='sub'&&t.selected)?.id??'no'} onChange={e=>void control('sub',e.target.value==='no'?'no':+e.target.value)}><option value="no">{subtitleTracks.length?'Без субтитров':'Нет субтитров'}</option>{subtitleTracks.map(t=><option key={t.id} value={t.id}>{t.title||'Субтитры '+t.id}{t.lang?' · '+t.lang:''}</option>)}</select></label>
         <Button size="small" disabled={!ready} onClick={()=>void addSubtitles()}>Открыть субтитры…</Button>
         {studios.length>0&&<select aria-label="Озвучка" value={intent.option?.studio||''} onChange={e=>{const m=options.find(m=>m.studio===e.target.value);if(m)swap(m)}}>{studios.map(s=><option key={s}>{s}</option>)}</select>}
         {sources.length>0&&<select aria-label="Источник" value={intent.option?.source||''} onChange={e=>{const m=matching.find(m=>m.source===e.target.value);if(m)swap(m)}}>{sources.map(s=><option key={s}>{s}</option>)}</select>}
-        {qualities.length>0&&<select aria-label="Качество и версия" value={intent.option?.id||''} onChange={e=>{const m=qualities.find(m=>m.id===e.target.value);if(m)swap(m)}}>{qualities.map(m=><option key={m.id} value={m.id}>{[m.quality,m.version].filter(Boolean).join(' · ')||'Исходное'}</option>)}</select>}
+        {qualities.length>1&&<select aria-label="Качество и версия" value={intent.option?.id||''} onChange={e=>{const m=qualities.find(m=>m.id===e.target.value);if(m)swap(m)}}>{qualities.map(m=><option key={m.id} value={m.id}>{[m.quality,m.version].filter(Boolean).join(' · ')||'Исходное'}</option>)}</select>}
       </div>{notice&&<p className="control-error" role="alert">{notice}</p>}
     </div>
   </section>

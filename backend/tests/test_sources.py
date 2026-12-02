@@ -112,3 +112,28 @@ def test_project_sources_episodes_and_http_cache(database,tmp_path):
     assert sync(database,manifest)
     with connect(database) as db:
         assert db.execute("SELECT count(*) AS n FROM episode_media").fetchone()["n"]==2
+
+
+def test_catalog_rejects_concurrent_import_and_survives_invalid_then_empty_manifest(database, tmp_path):
+    from app.repository import LOCK
+
+    config = tmp_path / "sources.json"
+    data = tmp_path / "metadata.json"
+    config.write_text(json.dumps([{"id":"one","name":"One","type":"metadata","location":"metadata.json"}]), encoding="utf8")
+    data.write_text(json.dumps({"version":1,"items":[entry().model_dump()]}), encoding="utf8")
+    with connect(database) as db:
+        db.execute("SELECT pg_advisory_lock(%s)", (LOCK,))
+        assert not sync(database, config)
+        assert snapshot(db)["items"] == []
+    assert sync(database, config)
+    data.write_text("{invalid", encoding="utf8")
+    assert sync(database, config)
+    client = TestClient(app)
+    failed = client.get("/v1/catalog").json()
+    assert len(failed["items"]) == 1
+    assert failed["sources"][0]["status"] == "error"
+    data.write_text('{"version":1,"items":[]}', encoding="utf8")
+    assert sync(database, config)
+    recovered = client.get("/v1/catalog").json()
+    assert recovered["items"] == []
+    assert recovered["sources"][0]["status"] == "healthy"

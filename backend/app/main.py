@@ -1,4 +1,5 @@
 from hashlib import sha256
+import re
 from typing import Annotated
 import json
 import os
@@ -6,9 +7,30 @@ import os
 from fastapi import FastAPI, Header, HTTPException, Response
 from psycopg import Error
 
+from . import __version__
 from .repository import connect, snapshot
 
-app = FastAPI(title="Engawa Catalog",version="0.1.0")
+app = FastAPI(title="Engawa Catalog", version=__version__)
+
+_ENTITY_TAGS = re.compile(r'(?:W/)?"[!\x23-\x7e\x80-\xff]*"')
+
+def matches_etag(header: str, current: str) -> bool:
+    header = header.strip()
+    if header == "*":
+        return True
+    match = False
+    while header:
+        token = _ENTITY_TAGS.match(header)
+        if not token:
+            return False
+        match |= token.group(0).removeprefix("W/") == current
+        header = header[token.end():].lstrip()
+        if not header:
+            return match
+        if not header.startswith(","):
+            return False
+        header = header[1:].lstrip()
+    return False
 
 
 def database_url():
@@ -38,6 +60,6 @@ def catalog(if_none_match: Annotated[str | None, Header()] = None):
     body = json.dumps(data,ensure_ascii=False,separators=(",",":"),sort_keys=True).encode()
     tag = '"'+sha256(body).hexdigest()+'"'
     headers = {"ETag":tag,"Cache-Control":"no-cache"}
-    if if_none_match and ("*" in if_none_match.split(",") or tag in [v.strip().removeprefix("W/") for v in if_none_match.split(",")]):
+    if if_none_match and matches_etag(if_none_match, tag):
         return Response(status_code=304,headers=headers)
     return Response(body,media_type="application/json",headers=headers)

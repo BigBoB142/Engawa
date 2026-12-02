@@ -8,8 +8,12 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 
 def https(value: str) -> str:
+    if len(value) > 4096 or any(c.isspace() or ord(c) < 33 or ord(c) == 127 for c in value) or chr(92) in value:
+        raise ValueError("invalid URL characters")
     parsed = urlsplit(value)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+    port = parsed.port
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+            or parsed.password is not None or parsed.fragment or port == 0):
         raise ValueError("expected HTTPS URL without credentials")
     return value
 
@@ -93,7 +97,7 @@ class SourceConfig(BaseModel, extra="forbid"):
     id: Ident
     name: Name
     type: Literal["metadata", "video"]
-    location: str
+    location: str = Field(min_length=1, max_length=4096)
     adapter: Literal["manifest","morevna"] = "manifest"
     enabled: bool = True
     priority: int = Field(default=0, ge=0, le=1000)

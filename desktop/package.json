@@ -1,5 +1,5 @@
 {
-  "name":"engawa-desktop","version":"0.1.0","private":true,"type":"module",
+  "name":"engawa-desktop","version":"0.1.1","private":true,"type":"module",
   "scripts":{"dev":"vite --host 127.0.0.1","build":"tsc --noEmit && vite build","check":"tsc --noEmit","test":"vitest run","tauri":"tauri"},
   "dependencies":{"@tauri-apps/api":"^2","@tauri-apps/plugin-dialog":"^2","@radix-ui/react-slot":"^1","class-variance-authority":"^0.7","clsx":"^2","tailwind-merge":"^3","framer-motion":"^12","lucide-react":"^0.468.0","react":"^19","react-dom":"^19"},
   "devDependencies":{"@tauri-apps/cli":"^2","@types/react":"^19","@types/react-dom":"^19","@types/node":"^24","@vitejs/plugin-react":"^5","@tailwindcss/vite":"^4","tailwindcss":"^4","typescript":"~5.9","vite":"^7","vitest":"^4"}

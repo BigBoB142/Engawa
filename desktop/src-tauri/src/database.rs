@@ -1,7 +1,7 @@
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 pub struct Db(Mutex<Connection>);
 
@@ -27,10 +27,13 @@ impl Db {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let mut conn = Connection::open(path)?;
         conn.execute_batch(
-            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;",
+            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=750;",
         )?;
         let tx = conn.transaction()?;
         let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
+        if version > 1 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
         if version < 1 {
             tx.execute_batch(include_str!("../migrations/001_local.sql"))?;
         }
@@ -38,19 +41,30 @@ impl Db {
         Ok(Self(Mutex::new(conn)))
     }
 
+    fn lock(&self) -> rusqlite::Result<MutexGuard<'_, Connection>> {
+        self.0.lock().map_err(|_| rusqlite::Error::InvalidQuery)
+    }
+
     pub fn resume(&self, key: &str) -> rusqlite::Result<f64> {
-        let db = self.0.lock().unwrap();
+        let db = self.lock()?;
         db.query_row(
             "SELECT position FROM history WHERE key=?1 AND completed=0",
             [key],
             |row| row.get(0),
         )
         .optional()
-        .map(|v| v.unwrap_or(0.0))
+        .map(|v: Option<f64>| v.filter(|&seconds| usable_time(seconds)).unwrap_or(0.0))
+        .or_else(|err| match err {
+            rusqlite::Error::InvalidColumnType(..) => Ok(0.0),
+            _ => Err(err),
+        })
     }
 
     pub fn save(&self, item: &History) -> rusqlite::Result<()> {
-        self.0.lock().unwrap().execute(
+        if !usable_time(item.position) || !usable_time(item.duration) {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.lock()?.execute(
             "INSERT INTO history(key,title,media,position,duration,completed,updated_at) VALUES(?1,?2,?3,?4,?5,?6,unixepoch())
             ON CONFLICT(key) DO UPDATE SET title=excluded.title,media=excluded.media,position=excluded.position,
             duration=excluded.duration,completed=excluded.completed,updated_at=excluded.updated_at",
@@ -60,47 +74,50 @@ impl Db {
     }
 
     pub fn history(&self) -> rusqlite::Result<Vec<History>> {
-        let db = self.0.lock().unwrap();
+        let db = self.lock()?;
         let mut st = db.prepare("SELECT key,title,media,position,duration,completed,updated_at FROM history ORDER BY updated_at DESC LIMIT 200")?;
-        let rows = st.query_map([], |r| {
-            Ok(History {
-                key: r.get(0)?,
-                title: r.get(1)?,
-                media: r.get(2)?,
-                position: r.get(3)?,
-                duration: r.get(4)?,
-                completed: r.get(5)?,
-                updated_at: r.get(6)?,
-            })
-        })?;
-        rows.collect()
+        let mut result = Vec::new();
+        let mut rows = st.query([])?;
+        while let Some(row) = rows.next()? {
+            match decode_history(row) {
+                Ok(item) => result.push(item),
+                Err(
+                    rusqlite::Error::InvalidColumnType(..)
+                    | rusqlite::Error::FromSqlConversionFailure(..)
+                    | rusqlite::Error::InvalidQuery,
+                ) => {
+                    eprintln!("event=history_row_invalid");
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(result)
     }
 
     pub fn forget(&self, key: String) -> rusqlite::Result<()> {
-        self.0
-            .lock()
-            .unwrap()
+        self.lock()?
             .execute("DELETE FROM history WHERE key=?1", [key])?;
         Ok(())
     }
 
     pub fn setting(&self, key: &str) -> rusqlite::Result<Option<String>> {
-        self.0
-            .lock()
-            .unwrap()
+        self.lock()?
             .query_row("SELECT value FROM settings WHERE key=?1", [key], |row| {
                 row.get(0)
             })
             .optional()
     }
 
-    pub fn set(&self, key: &str, value: &str) -> rusqlite::Result<()> {
-        self.0.lock().unwrap().execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [key,value])?;
-        Ok(())
+    pub fn set_preferences(&self, server: &str, autoplay: bool) -> rusqlite::Result<()> {
+        let mut db = self.lock()?;
+        let txn = db.transaction()?;
+        txn.execute("INSERT INTO settings(key,value) VALUES('server',?1),('autoplay',?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [server, if autoplay { "true" } else { "false" }])?;
+        txn.commit()
     }
 
     pub fn library(&self) -> rusqlite::Result<Vec<LibraryItem>> {
-        let db = self.0.lock().unwrap();
+        let db = self.lock()?;
         let mut st = db.prepare("SELECT id,status FROM library ORDER BY added_at DESC")?;
         let rows = st.query_map([], |r| {
             Ok(LibraryItem {
@@ -112,7 +129,7 @@ impl Db {
     }
 
     pub fn set_library(&self, id: String, status: Option<String>) -> rusqlite::Result<()> {
-        let db = self.0.lock().unwrap();
+        let db = self.lock()?;
         if let Some(status) = status {
             db.execute("INSERT INTO library(id,status) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET status=excluded.status", params![id,status])?;
         } else {
@@ -122,9 +139,7 @@ impl Db {
     }
 
     pub fn cached(&self, server: &str) -> rusqlite::Result<Option<(String, String)>> {
-        self.0
-            .lock()
-            .unwrap()
+        self.lock()?
             .query_row(
                 "SELECT etag,body FROM catalog_cache WHERE server=?1",
                 [server],
@@ -134,9 +149,29 @@ impl Db {
     }
 
     pub fn cache(&self, server: &str, etag: &str, body: &str) -> rusqlite::Result<()> {
-        self.0.lock().unwrap().execute("INSERT INTO catalog_cache(server,etag,body) VALUES(?1,?2,?3) ON CONFLICT(server) DO UPDATE SET etag=excluded.etag,body=excluded.body", [server,etag,body])?;
+        self.lock()?.execute("INSERT INTO catalog_cache(server,etag,body) VALUES(?1,?2,?3) ON CONFLICT(server) DO UPDATE SET etag=excluded.etag,body=excluded.body", [server,etag,body])?;
         Ok(())
     }
+}
+
+fn usable_time(value: f64) -> bool {
+    value.is_finite() && (0.0..=1_000_000_000.0).contains(&value)
+}
+
+fn decode_history(row: &Row<'_>) -> rusqlite::Result<History> {
+    let item = History {
+        key: row.get(0)?,
+        title: row.get(1)?,
+        media: row.get(2)?,
+        position: row.get(3)?,
+        duration: row.get(4)?,
+        completed: row.get(5)?,
+        updated_at: row.get(6)?,
+    };
+    if !usable_time(item.position) || !usable_time(item.duration) {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(item)
 }
 
 #[cfg(test)]

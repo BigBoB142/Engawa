@@ -1,5 +1,6 @@
 import { Bookmark, ChevronRight, Clock3, FolderOpen, Headphones, Home as House, LibraryBig, Radio, Search, Settings2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { version } from '../../package.json'
 import { Catalog, Home } from '../components/catalog'
 import { Details } from '../components/details'
 import { Cinema } from '../components/player'
@@ -23,16 +24,30 @@ export function App() {
   const [history,setHistory]=useState<History[]>([]),[library,setLibrary]=useState<Record<string,LibraryStatus>>({})
   const [settings,setSettings]=useState(initialSettings),[snapshot,setSnapshot]=useState(local),[loading,setLoading]=useState(false)
   const [toast,setToast]=useState('')
+  const refreshId=useRef(0)
   const search=useRef<HTMLInputElement>(null)
   const items=useMemo(()=>mergeCatalog(snapshot.items),[snapshot.items])
   const selected=items.find(a=>a.id===titleId)
   const refresh=useCallback(async()=>{
+    const id=++refreshId.current
     setLoading(true)
-    try{setSnapshot(await api.snapshot())}catch(e){setToast(message(e))}finally{setLoading(false)}
+    try {
+      const next=await api.snapshot()
+      if(id===refreshId.current) {
+        setSnapshot(next)
+        if(next.warning)setToast(next.warning)
+      }
+    } catch(e) {
+      if(id===refreshId.current)setToast(message(e))
+    } finally {
+      if(id===refreshId.current)setLoading(false)
+    }
   },[])
   const personal=useCallback(async()=>{
-    try{const [h,l]=await Promise.all([api.history(),api.library()]);setHistory(h);setLibrary(Object.fromEntries(l.map(x=>[x.id,x.status])))}
-    catch(e){setToast(message(e))}
+    const [h,l]=await Promise.allSettled([api.history(),api.library()])
+    if(h.status==='fulfilled')setHistory(h.value)
+    if(l.status==='fulfilled')setLibrary(Object.fromEntries(l.value.map(x=>[x.id,x.status])))
+    if(h.status==='rejected'||l.status==='rejected')setToast('Не удалось прочитать часть локального профиля.')
   },[])
   useEffect(()=>{void api.settings().then(setSettings).catch(e=>setToast(message(e)));void refresh();void personal()},[refresh,personal])
   useEffect(()=>{if(toast){const id=setTimeout(()=>setToast(''),6500);return ()=>clearTimeout(id)}},[toast])
@@ -76,7 +91,7 @@ export function App() {
           <p className="nav-caption">ПРОФИЛЬ</p>
           {navigation.slice(3).map(([id,name,Icon])=><button key={id} title={name} aria-label={name} aria-current={page===id?'page':undefined} onClick={()=>go(id)} className={page===id?'selected':''}><Icon size={19}/><span>{name}</span>{page===id&&<ChevronRight className="nav-end" size={15}/>}</button>)}
         </nav>
-        <div className="sidebar-bottom"><span className={'connection-dot '+snapshot.mode}/><div><strong>{snapshot.mode==='online'?'Сервер подключён':snapshot.mode==='cached'?'Кэш каталога':'Локальный режим'}</strong><small>ENGAWA / 0.1.0</small></div></div>
+        <div className="sidebar-bottom"><span className={'connection-dot '+snapshot.mode}/><div><strong>{snapshot.mode==='online'?'Сервер подключён':snapshot.mode==='cached'?'Кэш каталога':'Локальный режим'}</strong><small>ENGAWA / {version}</small></div></div>
       </aside>
       <div className="main-area">
         <header className="topbar"><div className="search"><Search size={19}/><input ref={search} value={query} aria-label="Поиск аниме" placeholder="Найти аниме…" onChange={e=>{setQuery(e.target.value);go('catalog',true)}}/>{query?<button aria-label="Очистить поиск" onClick={()=>{setQuery('');search.current?.focus()}}><X size={16}/></button>:<kbd>Ctrl K</kbd>}</div>

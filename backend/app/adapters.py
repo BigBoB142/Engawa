@@ -4,10 +4,11 @@ from hashlib import sha256
 from pathlib import Path
 import unicodedata
 
-import httpx
 from pydantic import TypeAdapter
 
 from .contracts import Entry, Episode, Manifest, Media, SourceConfig, https
+
+from .remote import get_json
 
 MAX_BYTES = 12 * 1024 * 1024
 
@@ -60,21 +61,10 @@ class ManifestAdapter(SourceAdapter):
     def get_catalog(self, marker="") -> Batch | None:
         location = self.config.location
         if "://" in location:
-            https(location)
-            headers = {"Accept": "application/json", "User-Agent": "Engawa-Catalog/0.1"}
-            if marker:
-                headers["If-None-Match"] = marker
-            with httpx.stream("GET", location, headers=headers, follow_redirects=False, timeout=12) as response:
-                if response.status_code == 304:
-                    return None
-                response.raise_for_status()
-                buffer = bytearray()
-                for chunk in response.iter_bytes(65536):
-                    buffer.extend(chunk)
-                    if len(buffer) > MAX_BYTES:
-                        raise ValueError("manifest is too large")
-                data = bytes(buffer)
-                marker = response.headers.get("etag", "")[:512]
+            response = get_json(location, MAX_BYTES, marker)
+            if response.unchanged:
+                return None
+            data, marker = response.data, response.etag
         else:
             with Path(location).open("rb") as file:
                 data = file.read(MAX_BYTES + 1)
@@ -91,10 +81,23 @@ class ManifestAdapter(SourceAdapter):
 
 
 def read_sources(path: Path) -> list[SourceConfig]:
-    sources = TypeAdapter(list[SourceConfig]).validate_json(path.read_bytes())
+    path = path.resolve(strict=True)
+    with path.open("rb") as file:
+        data = file.read(1024 * 1024 + 1)
+    if len(data) > 1024 * 1024:
+        raise ValueError("source config is too large")
+    sources = TypeAdapter(list[SourceConfig]).validate_json(data)
     if len({s.id for s in sources}) != len(sources):
         raise ValueError("source IDs must be unique")
     for source in sources:
-        if "://" not in source.location:
-            source.location = str(path.parent / source.location)
+        if not source.enabled or source.adapter != "manifest":
+            continue
+        if "://" in source.location:
+            https(source.location)
+            continue
+        relative = Path(source.location)
+        candidate = (path.parent / relative).resolve()
+        if relative.anchor or not candidate.is_relative_to(path.parent) or candidate.suffix.lower() != ".json":
+            raise ValueError("local manifest must be a JSON file inside the config directory")
+        source.location = str(candidate)
     return sources
